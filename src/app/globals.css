@@ -1,0 +1,15 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #ede9dd;
+  --accent: #cdbc99;
+  --title: #325e3c;
+  --text: #373e39;
+  --surface: #f7f5ee;
+}
+
+body {
+  background-color: #ede9dd;
+  color: #373e39;
+  -webkit-font-smoothing: antialiased;
+}
