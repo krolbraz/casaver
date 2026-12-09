@@ -44,6 +44,7 @@ export function AreaManagerModal({
     setSaving(true);
     setErrorMsg(null);
 
+    const offsetIndex = areas.length % 4;
     const { data, error } = await supabase
       .from("areas")
       .insert({
@@ -53,6 +54,10 @@ export function AreaManagerModal({
         light_level: lightLevel || null,
         environment_notes: notes.trim() || null,
         sort_order: areas.length + 1,
+        map_x: 8 + offsetIndex * 10,
+        map_y: 8 + offsetIndex * 10,
+        map_w: 38,
+        map_h: 26,
       })
       .select()
       .single();

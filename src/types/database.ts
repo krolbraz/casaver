@@ -16,6 +16,10 @@ export type Area = {
   light_level: LightLevel | null;
   environment_notes: string | null;
   sort_order: number;
+  map_x: number;
+  map_y: number;
+  map_w: number;
+  map_h: number;
   created_at: string;
 };
 
@@ -37,6 +41,8 @@ export type Plant = {
   status: PlantStatus;
   current_diagnosis: string | null;
   cover_photo_path: string | null;
+  pos_x: number | null;
+  pos_y: number | null;
   created_at: string;
   updated_at: string;
 };

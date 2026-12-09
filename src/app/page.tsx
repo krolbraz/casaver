@@ -15,26 +15,43 @@ export default async function HomePage() {
     redirect("/login");
   }
 
-  const [{ data: areas }, { data: plants }, { data: pendingLogs }, { data: latestPhotos }] =
-    await Promise.all([
-      supabase
-        .from("areas")
-        .select("*")
-        .order("sort_order", { ascending: true })
-        .order("name", { ascending: true }),
-      supabase.from("plants").select("*").order("code", { ascending: true }),
-      supabase
-        .from("care_logs")
-        .select("*")
-        .eq("status", "Em Andamento")
-        .order("next_review_at", { ascending: true }),
-      supabase
-        .from("plant_photos")
-        .select("plant_id, storage_path, taken_at")
-        .order("taken_at", { ascending: false }),
-    ]);
+  const [
+    { data: areas },
+    { data: plants },
+    { data: pendingLogs },
+    { data: latestPhotos },
+    { data: wateringLogs },
+  ] = await Promise.all([
+    supabase
+      .from("areas")
+      .select("*")
+      .order("sort_order", { ascending: true })
+      .order("name", { ascending: true }),
+    supabase.from("plants").select("*").order("code", { ascending: true }),
+    supabase
+      .from("care_logs")
+      .select("*")
+      .eq("status", "Em Andamento")
+      .order("next_review_at", { ascending: true }),
+    supabase
+      .from("plant_photos")
+      .select("plant_id, storage_path, taken_at")
+      .order("taken_at", { ascending: false }),
+    supabase
+      .from("care_logs")
+      .select("plant_id, performed_at")
+      .eq("care_type", "Rega e Hidratação")
+      .order("performed_at", { ascending: false }),
+  ]);
 
   const plantList = (plants as Plant[]) ?? [];
+
+  const lastWateredByPlant: Record<string, string> = {};
+  for (const row of wateringLogs ?? []) {
+    if (!lastWateredByPlant[row.plant_id]) {
+      lastWateredByPlant[row.plant_id] = row.performed_at;
+    }
+  }
 
   // Descobre o caminho da última foto de cada planta (cover_photo_path ou foto mais recente)
   const latestByPlant: Record<string, string> = {};
@@ -80,6 +97,7 @@ export default async function HomePage() {
         initialPlants={plantList}
         initialPendingLogs={(pendingLogs as CareLog[]) ?? []}
         initialPhotoUrls={photoUrlMap}
+        initialLastWatered={lastWateredByPlant}
       />
     </div>
   );

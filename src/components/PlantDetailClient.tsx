@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Camera, Plus, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ArrowLeft, Camera, Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { CARE_PLANS, CARE_PLAN_MAP } from "@/lib/care-plans";
 import type {
@@ -17,6 +18,9 @@ import type {
 import { QuickCareModal } from "./QuickCareModal";
 import { PhotoUploadModal } from "./PhotoUploadModal";
 import { BeforeAfterComparator } from "./BeforeAfterComparator";
+import { PhotoLightbox } from "./PhotoLightbox";
+import { EditPlantModal } from "./EditPlantModal";
+import { PathologyModal } from "./PathologyModal";
 
 type PhotoWithUrl = PlantPhoto & { url: string };
 
@@ -61,17 +65,31 @@ export function PlantDetailClient({
   initialPathologies,
   initialPhotos,
 }: PlantDetailClientProps) {
+  const router = useRouter();
   const supabase = createClient();
 
   const [plant, setPlant] = useState<Plant>(initialPlant);
   const [logs, setLogs] = useState<CareLog[]>(initialLogs);
+  const [pathologies, setPathologies] =
+    useState<Pathology[]>(initialPathologies);
   const [photos, setPhotos] = useState<PhotoWithUrl[]>(initialPhotos);
+  const [photoTagFilter, setPhotoTagFilter] = useState<
+    "all" | PlantPhoto["photo_type"]
+  >("all");
   const [tab, setTab] = useState<"fotos" | "manejo" | "patologias">("fotos");
+
   const [careModalOpen, setCareModalOpen] = useState(false);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [pathologyModalOpen, setPathologyModalOpen] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [savingField, setSavingField] = useState(false);
 
   const area = areas.find((a) => a.id === plant.area_id);
+
+  const filteredPhotos = photos.filter(
+    (p) => photoTagFilter === "all" || p.photo_type === photoTagFilter
+  );
 
   async function handleStatusChange(newStatus: PlantStatus) {
     setSavingField(true);
@@ -139,17 +157,62 @@ export function PlantDetailClient({
     }
   }
 
+  async function handleDeleteLog(logId: string) {
+    setLogs((prev) => prev.filter((l) => l.id !== logId));
+    await supabase.from("care_logs").delete().eq("id", logId);
+  }
+
+  async function handleResolvePathology(pat: Pathology) {
+    const today = new Date().toISOString().slice(0, 10);
+    const updatedList = pathologies.map((p) =>
+      p.id === pat.id ? { ...p, status: "Resolvido" as const, resolved_at: today } : p
+    );
+    setPathologies(updatedList);
+
+    await supabase
+      .from("pathologies")
+      .update({
+        status: "Resolvido",
+        resolved_at: today,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", pat.id);
+
+    const stillActive = updatedList.some((p) => p.status !== "Resolvido");
+    if (!stillActive && plant.status !== "Saudável") {
+      setPlant((prev) => ({ ...prev, status: "Saudável" }));
+      await supabase
+        .from("plants")
+        .update({
+          status: "Saudável",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", plant.id);
+    }
+  }
+
   const timeAtHome = formatTimeAtHome(plant.acquired_at);
 
   return (
     <main className="mx-auto max-w-4xl space-y-8 px-4 py-7">
-      <Link
-        href="/"
-        className="inline-flex items-center gap-1.5 text-xs font-medium text-[#373E39]/70 transition hover:text-[#325E3C]"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" />
-        Todas as plantas
-      </Link>
+      <div className="flex items-center justify-between">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#373E39]/70 transition hover:text-[#325E3C]"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Todas as plantas
+        </Link>
+
+        <button
+          type="button"
+          onClick={() => setEditModalOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#CDBC99]/80 bg-[#F7F5EE] px-3 py-1.5 text-xs font-medium text-[#373E39] transition hover:bg-[#CDBC99]/25"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+          Editar ficha
+        </button>
+      </div>
 
       {/* Cabeçalho editorial do Prontuário */}
       <section className="space-y-6 rounded-2xl border border-[#CDBC99]/60 bg-[#F7F5EE] p-6">
@@ -214,7 +277,7 @@ export function PlantDetailClient({
           </div>
         </div>
 
-        {/* Origem, Resumo Botânico e Tempo na Casa — sem caixas extras */}
+        {/* Origem, Resumo Botânico e Tempo na Casa */}
         <div className="space-y-3 border-t border-[#CDBC99]/40 pt-5">
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
             <div>
@@ -253,7 +316,7 @@ export function PlantDetailClient({
           )}
         </div>
 
-        {/* Ficha Agronômica em grade limpa com divisórias */}
+        {/* Ficha Agronômica */}
         <dl className="grid gap-5 border-t border-[#CDBC99]/40 pt-5 sm:grid-cols-3">
           <div>
             <dt className="text-[11px] font-semibold uppercase tracking-wider text-[#325E3C]">
@@ -342,11 +405,11 @@ export function PlantDetailClient({
               : "border-transparent text-[#373E39]/65 hover:text-[#373E39]"
           }`}
         >
-          Patologias ({initialPathologies.length})
+          Patologias ({pathologies.length})
         </button>
       </div>
 
-      {/* Aba Crescimento (Fotos + Comparador) */}
+      {/* Aba Crescimento (Fotos + Comparador + Lightbox) */}
       {tab === "fotos" && (
         <section className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -355,7 +418,7 @@ export function PlantDetailClient({
                 Galeria de Acompanhamento
               </h2>
               <p className="text-xs text-[#373E39]/70">
-                Registre fotos ao longo do tempo para acompanhar crescimento e tratamentos
+                Toque em qualquer foto para ampliar e inspecionar detalhes
               </p>
             </div>
             <button
@@ -370,6 +433,32 @@ export function PlantDetailClient({
 
           {photos.length >= 2 && <BeforeAfterComparator photos={photos} />}
 
+          {photos.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  ["all", "Todas"],
+                  ["growth", "Crescimento"],
+                  ["pathology", "Patologia"],
+                  ["general", "Geral"],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setPhotoTagFilter(val)}
+                  className={`rounded-xl border px-3 py-1 text-xs font-medium transition ${
+                    photoTagFilter === val
+                      ? "border-[#325E3C] bg-[#325E3C] text-white"
+                      : "border-[#CDBC99]/70 bg-[#F7F5EE] text-[#373E39]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {photos.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-[#CDBC99] bg-[#F7F5EE] p-10 text-center">
               <Camera className="mx-auto h-6 w-6 text-[#CDBC99]" />
@@ -382,15 +471,21 @@ export function PlantDetailClient({
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
-              {photos.map((photo) => (
+              {filteredPhotos.map((photo, idx) => (
                 <article key={photo.id} className="space-y-2">
                   <div className="relative aspect-[9/16] w-full overflow-hidden rounded-xl border border-[#CDBC99]/50 bg-[#F7F5EE]">
                     {photo.url && (
-                      <img
-                        src={photo.url}
-                        alt={photo.notes || plant.popular_name}
-                        className="h-full w-full object-cover"
-                      />
+                      <button
+                        type="button"
+                        onClick={() => setLightboxIndex(idx)}
+                        className="block h-full w-full"
+                      >
+                        <img
+                          src={photo.url}
+                          alt={photo.notes || plant.popular_name}
+                          className="h-full w-full object-cover transition duration-200 hover:scale-[1.02]"
+                        />
+                      </button>
                     )}
                     <button
                       type="button"
@@ -411,16 +506,6 @@ export function PlantDetailClient({
                         {PHOTO_TYPE_LABEL[photo.photo_type]}
                       </span>
                     </div>
-                    {(photo.height_cm || photo.leaf_count) && (
-                      <p className="mt-0.5 text-[11px] text-[#373E39]/70">
-                        {[
-                          photo.height_cm ? `${photo.height_cm} cm` : null,
-                          photo.leaf_count ? `${photo.leaf_count} folhas` : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </p>
-                    )}
                     {photo.notes && (
                       <p className="mt-0.5 line-clamp-2 text-xs text-[#373E39]/85">
                         {photo.notes}
@@ -480,6 +565,14 @@ export function PlantDetailClient({
                       <span className="font-medium text-[#325E3C]">
                         {log.status}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteLog(log.id)}
+                        title="Excluir registro"
+                        className="text-[#373E39]/50 transition hover:text-red-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
 
@@ -506,25 +599,65 @@ export function PlantDetailClient({
 
       {/* Aba Patologias */}
       {tab === "patologias" && (
-        <section className="space-y-3">
-          {initialPathologies.length === 0 ? (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-[#325E3C]">
+              Acompanhamento Clínico
+            </h2>
+            <button
+              type="button"
+              onClick={() => setPathologyModalOpen(true)}
+              className="flex items-center gap-1.5 rounded-xl bg-[#325E3C] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#274a2f]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Nova patologia
+            </button>
+          </div>
+
+          {pathologies.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-[#CDBC99] bg-[#F7F5EE] p-8 text-center text-xs text-[#373E39]/70">
               Nenhuma patologia registrada para esta planta.
             </div>
           ) : (
             <div className="divide-y divide-[#CDBC99]/40 rounded-2xl border border-[#CDBC99]/55 bg-[#F7F5EE]">
-              {initialPathologies.map((pat) => (
-                <div key={pat.id} className="p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-[#325E3C]">
-                      {pat.title}
-                    </h3>
-                    <span className="text-[11px] font-medium text-[#373E39]/75">
-                      {pat.status} · {pat.severity}
-                    </span>
+              {pathologies.map((pat) => (
+                <div key={pat.id} className="space-y-2 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-[#325E3C]">
+                        {pat.title}
+                      </h3>
+                      <p className="text-[11px] text-[#373E39]/60">
+                        Início:{" "}
+                        {new Date(`${pat.started_at}T12:00:00`).toLocaleDateString(
+                          "pt-BR"
+                        )}
+                        {pat.resolved_at &&
+                          ` · Resolvido em ${new Date(
+                            `${pat.resolved_at}T12:00:00`
+                          ).toLocaleDateString("pt-BR")}`}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-medium text-[#373E39]/75">
+                        {pat.status} · {pat.severity}
+                      </span>
+                      {pat.status !== "Resolvido" && (
+                        <button
+                          type="button"
+                          onClick={() => handleResolvePathology(pat)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-[#325E3C]/35 bg-white px-2.5 py-1 text-[11px] font-medium text-[#325E3C] transition hover:bg-[#325E3C] hover:text-white"
+                        >
+                          <Check className="h-3 w-3" />
+                          Marcar como resolvida
+                        </button>
+                      )}
+                    </div>
                   </div>
+
                   {pat.diagnosis && (
-                    <p className="mt-2 text-xs text-[#373E39]/85">
+                    <p className="text-xs text-[#373E39]/85">
                       <span className="font-medium text-[#325E3C]">
                         Diagnóstico:{" "}
                       </span>
@@ -532,7 +665,7 @@ export function PlantDetailClient({
                     </p>
                   )}
                   {pat.treatment_protocol && (
-                    <p className="mt-1 text-xs text-[#373E39]/85">
+                    <p className="text-xs text-[#373E39]/85">
                       <span className="font-medium text-[#325E3C]">
                         Protocolo:{" "}
                       </span>
@@ -558,16 +691,42 @@ export function PlantDetailClient({
         onClose={() => setPhotoModalOpen(false)}
         plant={plant}
         userId={userId}
-        pathologies={initialPathologies}
-        onUploaded={(photo, signedUrl, updatedCoverPath) => {
+        onUploaded={(_plantId, photo, signedUrl, updatedCoverPath) => {
           setPhotos((prev) => [{ ...photo, url: signedUrl }, ...prev]);
-          if (updatedCoverPath) {
-            setPlant((prev) => ({
-              ...prev,
-              cover_photo_path: updatedCoverPath,
-            }));
-          }
+          setPlant((prev) => ({
+            ...prev,
+            cover_photo_path: updatedCoverPath,
+          }));
         }}
+      />
+
+      <EditPlantModal
+        open={editModalOpen}
+        onClose={() => setEditModalOpen(false)}
+        plant={plant}
+        onUpdated={(updated) => setPlant(updated)}
+        onDeleted={() => {
+          router.push("/");
+          router.refresh();
+        }}
+      />
+
+      <PathologyModal
+        open={pathologyModalOpen}
+        onClose={() => setPathologyModalOpen(false)}
+        plant={plant}
+        userId={userId}
+        onCreated={(pat) => {
+          setPathologies((prev) => [pat, ...prev]);
+          setPlant((prev) => ({ ...prev, status: "Em Tratamento" }));
+        }}
+      />
+
+      <PhotoLightbox
+        photos={filteredPhotos}
+        activeIndex={lightboxIndex}
+        onClose={() => setLightboxIndex(null)}
+        onChangeIndex={setLightboxIndex}
       />
     </main>
   );
